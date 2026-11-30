@@ -71,6 +71,15 @@ document.addEventListener('DOMContentLoaded', () => {
   // Arka planda Google Drive'dan en güncel verileri otomatik çekip eşitle
   autoSyncFromCloudQuietly();
 
+  // Yeni takvim sürümünü Google Drive (schedule.json) ile otomatik eşitle
+  const SCHEDULE_SYNC_VERSION = '20261206_genel_shift_v1';
+  try {
+    if (localStorage.getItem('iley_schedule_sync_ver') !== SCHEDULE_SYNC_VERSION) {
+      syncScheduleToCloudQuietly();
+      localStorage.setItem('iley_schedule_sync_ver', SCHEDULE_SYNC_VERSION);
+    }
+  } catch (e) {}
+
   // Pencereye veya sekmeye her dönüldüğünde buluttan kontrol et
   window.addEventListener('focus', () => {
     autoSyncFromCloudQuietly();
@@ -388,6 +397,8 @@ function recalcXPAndBadges() {
         if (task.type === 'deneme') {
           xp += 200;
           denemeCount++;
+        } else if (task.type === 'genel_deneme') {
+          xp += 200;
         } else if (task.type === 'test') {
           xp += 100;
           isemTestCount++;
@@ -588,19 +599,28 @@ function renderTodayView() {
   if (daySubtextEl) {
     if (day.type === 'deneme') {
       daySubtextEl.innerHTML = `<span class="text-amber-600 font-semibold"><i class="fa-solid fa-trophy"></i> Deneme Sınavı Günü</span> • 6 Jumbo Matematik`;
+    } else if (day.type === 'genel_deneme') {
+      daySubtextEl.innerHTML = `<span class="text-indigo-600 font-semibold"><i class="fa-solid fa-graduation-cap"></i> Genel Deneme Sınavı Günü</span> • Tüm Dersler`;
     } else if (day.type === 'review') {
       daySubtextEl.innerHTML = `<span class="text-purple-600 font-semibold"><i class="fa-solid fa-rotate"></i> Pazar Tekrarı & Dinlenme</span>`;
+    } else if (day.type === 'general_review') {
+      daySubtextEl.innerHTML = `<span class="text-teal-600 font-semibold"><i class="fa-solid fa-layer-group"></i> Dönem Sonu Genel Tekrar & Pekiştirme</span>`;
     } else {
       daySubtextEl.innerHTML = `<span class="text-slate-700 font-semibold">${day.tema || 'Müfredat Çalışması'}</span>`;
     }
   }
   if (pickerEl) pickerEl.value = appState.currentDateStr;
 
-  // Deneme Alert
+  // Deneme Alert (Jumbo vs Genel Deneme)
   const denemeAlert = document.getElementById('denemeDayAlert');
   if (denemeAlert) {
     if (day.type === 'deneme') denemeAlert.classList.remove('hidden');
     else denemeAlert.classList.add('hidden');
+  }
+  const genelDenemeAlert = document.getElementById('genelDenemeDayAlert');
+  if (genelDenemeAlert) {
+    if (day.type === 'genel_deneme') genelDenemeAlert.classList.remove('hidden');
+    else genelDenemeAlert.classList.add('hidden');
   }
 
   // Study Tip
@@ -608,8 +628,12 @@ function renderTodayView() {
   if (tipEl) {
     if (day.type === 'deneme') {
       tipEl.innerText = "Deneme çözerken süreyi aşmamaya özen göster. Yapamadığın sorulara işaret koy ve geç, kalan sürede tekrar dön. Sınav bitince optik form ile hemen kontrol et!";
+    } else if (day.type === 'genel_deneme') {
+      tipEl.innerText = "Genel deneme çözerken tüm dersler için zamanı dengeli dağıt. Takıldığın sorularda vakit kaybetmeden turlama tekniğiyle devam et. Sınav bitince sonuçlarını Genel Deneme paneline girerek ders güç radarını incele!";
     } else if (day.type === 'activity') {
       tipEl.innerText = "Etkinlik sayfaları kavramları keşfetmen içindir. Parkur'daki örnek çözümleri incele, adımları formüllere bağlı kalmadan mantığıyla kavramaya çalış.";
+    } else if (day.type === 'general_review') {
+      tipEl.innerText = "Tüm kitap görevlerin tamamlandı! Eksik hissettiğin konulardan tekrar yapıp soru çözerek okul sınavlarına ve kalan Jumbo denemelerine tam hazır ol.";
     } else {
       tipEl.innerText = "Test çözerken şıkları dikkatlice oku. Bulduğun cevabı işaretlemeden önce soruda 'hangisi olamaz?' veya 'en az kaçtır?' gibi kök ifadelerine dikkat et.";
     }
@@ -621,12 +645,18 @@ function renderTodayView() {
     if (day.type === 'deneme') {
       workBadge.className = 'text-xs bg-amber-100 text-amber-800 font-semibold px-2.5 py-1 rounded-full';
       workBadge.innerText = '1 Deneme (20 Soru)';
+    } else if (day.type === 'genel_deneme') {
+      workBadge.className = 'text-xs bg-indigo-100 text-indigo-800 font-semibold px-2.5 py-1 rounded-full';
+      workBadge.innerText = 'Genel Deneme (Tüm Dersler)';
     } else if (day.type === 'activity') {
       workBadge.className = 'text-xs bg-blue-100 text-blue-800 font-semibold px-2.5 py-1 rounded-full';
       workBadge.innerText = '2 Sayfa Etkinlik';
     } else if (day.type === 'test') {
       workBadge.className = 'text-xs bg-emerald-100 text-emerald-800 font-semibold px-2.5 py-1 rounded-full';
       workBadge.innerText = '2 Test Çözümü';
+    } else if (day.type === 'general_review') {
+      workBadge.className = 'text-xs bg-teal-100 text-teal-800 font-semibold px-2.5 py-1 rounded-full';
+      workBadge.innerText = 'Genel Tekrar';
     } else {
       workBadge.className = 'text-xs bg-purple-100 text-purple-800 font-semibold px-2.5 py-1 rounded-full';
       workBadge.innerText = 'Haftalık Analiz';
@@ -641,19 +671,37 @@ function renderTodayView() {
   day.tasks.forEach(task => {
     const isDone = !!appState.completedTasks[task.id];
     const testResult = appState.testResults[task.id];
+    const isGenelDeneme = (task.type === 'genel_deneme');
+    const linkedTrial = isGenelDeneme ? (appState.generalTrials || []).find(t => t.date === day.date) : null;
+    const displayResult = linkedTrial ? {
+      questionCount: linkedTrial.totalQuestions,
+      correct: linkedTrial.totalCorrect,
+      wrong: linkedTrial.totalWrong,
+      empty: linkedTrial.totalEmpty,
+      net: linkedTrial.totalNet,
+      scorePct: linkedTrial.scorePct
+    } : testResult;
 
     let bookBadgeClass = 'bg-blue-100 text-blue-800 border-blue-200';
     let bookIcon = 'fa-book';
     if (task.bookCode === 'jumbo') {
       bookBadgeClass = 'bg-amber-100 text-amber-800 border-amber-300';
       bookIcon = 'fa-trophy';
+    } else if (task.bookCode === 'genel_deneme') {
+      bookBadgeClass = 'bg-indigo-100 text-indigo-800 border-indigo-300';
+      bookIcon = 'fa-graduation-cap';
     } else if (task.bookCode === 'isem') {
       bookBadgeClass = 'bg-emerald-100 text-emerald-800 border-emerald-300';
       bookIcon = 'fa-file-lines';
+    } else if (task.bookCode === 'review') {
+      bookBadgeClass = 'bg-purple-100 text-purple-800 border-purple-200';
+      bookIcon = 'fa-rotate';
     }
 
+    const safeTitleArg = (task.title || 'Genel Deneme Sınavı').replace(/'/g, "\\'");
+
     const card = document.createElement('div');
-    card.className = `task-card border rounded-2xl p-4 sm:p-5 transition-all ${isDone ? 'bg-emerald-50/40 border-emerald-300' : 'bg-white border-slate-200'}`;
+    card.className = `task-card border rounded-2xl p-4 sm:p-5 transition-all ${isDone ? 'bg-emerald-50/40 border-emerald-300' : (isGenelDeneme ? 'bg-indigo-50/25 border-indigo-200' : 'bg-white border-slate-200')}`;
 
     card.innerHTML = `
       <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -676,7 +724,17 @@ function renderTodayView() {
         </div>
 
         <div class="flex items-center sm:flex-col items-end gap-2 mt-2 sm:mt-0 flex-shrink-0">
-          ${(task.type !== 'review') ? `
+          ${isGenelDeneme ? `
+            <button onclick="${linkedTrial ? `openGeneralTrialModal('${linkedTrial.id}')` : `openGeneralTrialModalForDate('${day.date}', '${safeTitleArg}')`}" class="text-xs bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 shadow-sm touch-manipulation">
+              <i class="fa-solid fa-graduation-cap"></i>
+              <span>${linkedTrial ? 'Genel Deneme Sonucunu Düzenle' : 'Genel Deneme Sonucu Gir'}</span>
+            </button>
+            ${linkedTrial ? `
+              <button onclick="openGeneralTrialDetail('${linkedTrial.id}')" class="text-xs bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold px-3 py-1.5 rounded-xl transition flex items-center gap-1 touch-manipulation">
+                <i class="fa-solid fa-chart-pie"></i> Ders Analizi & Karne
+              </button>
+            ` : ''}
+          ` : (task.type !== 'review') ? `
             <button onclick="openOpticalModal('${task.id}')" class="text-xs bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 shadow-sm touch-manipulation">
               <i class="fa-solid fa-square-poll-vertical"></i>
               <span>${testResult ? 'Sonucu Düzenle (D/Y/B)' : 'Sonuç Gir (D / Y / B)'}</span>
@@ -688,17 +746,17 @@ function renderTodayView() {
         </div>
       </div>
 
-      ${testResult ? `
+      ${displayResult ? `
         <div class="mt-3 pt-3 border-t border-slate-200/60 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div class="flex items-center gap-2">
-            <span class="bg-slate-100 text-slate-700 font-bold px-2 py-0.5 rounded-md">${testResult.questionCount || 14} Soru:</span>
-            <span class="text-emerald-700 font-bold"><i class="fa-solid fa-circle-check"></i> ${testResult.correct}D</span>
-            <span class="text-rose-700 font-bold"><i class="fa-solid fa-circle-xmark"></i> ${testResult.wrong}Y</span>
-            <span class="text-slate-500 font-medium"><i class="fa-regular fa-circle"></i> ${testResult.empty}B</span>
+            <span class="bg-slate-100 text-slate-700 font-bold px-2 py-0.5 rounded-md">${displayResult.questionCount || 14} Soru:</span>
+            <span class="text-emerald-700 font-bold"><i class="fa-solid fa-circle-check"></i> ${displayResult.correct}D</span>
+            <span class="text-rose-700 font-bold"><i class="fa-solid fa-circle-xmark"></i> ${displayResult.wrong}Y</span>
+            <span class="text-slate-500 font-medium"><i class="fa-regular fa-circle"></i> ${displayResult.empty}B</span>
           </div>
           <div class="flex items-center gap-2">
-            <span class="text-indigo-900 font-extrabold text-sm">Net: ${testResult.net}</span>
-            <span class="bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-md font-bold text-[11px]">%${testResult.scorePct}</span>
+            <span class="text-indigo-900 font-extrabold text-sm">Net: ${displayResult.net}</span>
+            <span class="bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-md font-bold text-[11px]">%${displayResult.scorePct}</span>
           </div>
         </div>
       ` : ''}
@@ -737,13 +795,14 @@ function jumpToToday() {
 
 function jumpToNextDeneme() {
   const currentIdx = STUDY_DATA.schedule.findIndex(d => d.date === appState.currentDateStr);
-  const nextDeneme = STUDY_DATA.schedule.slice(currentIdx + 1).find(d => d.type === 'deneme');
+  const isExamDay = d => d.type === 'deneme' || d.type === 'genel_deneme';
+  const nextDeneme = STUDY_DATA.schedule.slice(currentIdx + 1).find(isExamDay);
   if (nextDeneme) {
     appState.currentDateStr = nextDeneme.date;
     renderTodayView();
   } else {
     // If not found after, find first deneme
-    const firstDeneme = STUDY_DATA.schedule.find(d => d.type === 'deneme');
+    const firstDeneme = STUDY_DATA.schedule.find(isExamDay);
     if (firstDeneme) {
       appState.currentDateStr = firstDeneme.date;
       renderTodayView();
@@ -862,7 +921,7 @@ function renderScheduleView() {
     }
 
     if (appState.scheduleFilter === 'deneme') {
-      return day.type === 'deneme';
+      return day.type === 'deneme' || day.type === 'genel_deneme';
     } else if (appState.scheduleFilter === 'completed') {
       return day.tasks.every(t => appState.completedTasks[t.id]);
     } else if (appState.scheduleFilter === 'pending') {
@@ -914,17 +973,24 @@ function renderScheduleView() {
       let typePill = '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">Etkinlik</span>';
       if (d.type === 'deneme') {
         typePill = '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">🏆 Jumbo Deneme</span>';
+      } else if (d.type === 'genel_deneme') {
+        typePill = '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-300">🎓 Genel Deneme</span>';
       } else if (d.type === 'test') {
         typePill = '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Test Çözümü</span>';
       } else if (d.type === 'review') {
         typePill = '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">Haftalık Tekrar</span>';
+      } else if (d.type === 'general_review') {
+        typePill = '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">Genel Tekrar</span>';
       }
+
+      const firstTask = d.tasks[0];
+      const safeRowTitle = (firstTask && firstTask.title ? firstTask.title : 'Genel Deneme Sınavı').replace(/'/g, "\\'");
 
       weekHtml += `
         <div class="p-4 sm:px-5 hover:bg-slate-50/80 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isSelectedDay ? 'bg-blue-50/50 border-l-4 border-l-blue-600' : ''}">
           <div class="flex items-start sm:items-center gap-3">
             <button onclick="jumpToDateAndOpenToday('${d.date}')" class="text-left group">
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-bold text-slate-900 text-sm group-hover:text-blue-600 transition">${d.dayName}, ${d.dateFormatted}</span>
                 ${typePill}
                 ${allTasksDone ? '<span class="text-emerald-600 text-xs font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check"></i> Tamamlandı</span>' : ''}
@@ -934,11 +1000,15 @@ function renderScheduleView() {
           </div>
 
           <div class="flex items-center gap-2 self-end sm:self-center">
-            ${d.tasks[0] && d.tasks[0].type !== 'review' ? `
-              <button onclick="openOpticalModal('${d.tasks[0].id}')" class="text-xs bg-slate-100 hover:bg-indigo-50 text-indigo-700 hover:border-indigo-300 border border-slate-200 px-3 py-1.5 rounded-xl font-bold transition flex items-center gap-1 touch-manipulation">
+            ${firstTask && firstTask.type === 'genel_deneme' ? `
+              <button onclick="openGeneralTrialModalForDate('${d.date}', '${safeRowTitle}')" class="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3 py-1.5 rounded-xl font-bold transition flex items-center gap-1 touch-manipulation">
+                <i class="fa-solid fa-graduation-cap"></i> Sonuç Gir
+              </button>
+            ` : (firstTask && firstTask.type !== 'review' ? `
+              <button onclick="openOpticalModal('${firstTask.id}')" class="text-xs bg-slate-100 hover:bg-indigo-50 text-indigo-700 hover:border-indigo-300 border border-slate-200 px-3 py-1.5 rounded-xl font-bold transition flex items-center gap-1 touch-manipulation">
                 <i class="fa-solid fa-square-poll-vertical"></i> Sonuç Gir
               </button>
-            ` : ''}
+            ` : '')}
             <button onclick="jumpToDateAndOpenToday('${d.date}')" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-xl font-semibold transition">
               İncele
             </button>
@@ -2659,6 +2729,20 @@ function openGeneralTrialModal(trialId = null) {
   if (modal) modal.classList.remove('hidden');
 }
 
+// Takvimdeki belirli bir Genel Deneme günü için modalı tarih ve başlık ön-doldurmalı aç
+function openGeneralTrialModalForDate(dateStr, suggestedName) {
+  const existing = (appState.generalTrials || []).find(t => t.date === dateStr);
+  if (existing) {
+    openGeneralTrialModal(existing.id);
+    return;
+  }
+  openGeneralTrialModal(null);
+  const dateInput = document.getElementById('trialDateInput');
+  const nameInput = document.getElementById('trialNameInput');
+  if (dateInput && dateStr) dateInput.value = dateStr;
+  if (nameInput && suggestedName) nameInput.value = suggestedName;
+}
+
 function closeGeneralTrialModal() {
   const modal = document.getElementById('generalTrialModal');
   if (modal) modal.classList.add('hidden');
@@ -2919,11 +3003,29 @@ function saveGeneralTrialSubmit(event) {
     appState.generalTrials.unshift(trialObj);
   }
 
+  // Eğer tarih takvimdeki bir Genel Deneme Pazar gününe denk geliyorsa görevi otomatik tamamla ve özetini eşle
+  const matchingDay = (STUDY_DATA.schedule || []).find(d => d.date === date && d.type === 'genel_deneme');
+  if (matchingDay && matchingDay.tasks && matchingDay.tasks[0]) {
+    const gdTask = matchingDay.tasks[0];
+    appState.completedTasks[gdTask.id] = true;
+    appState.testResults[gdTask.id] = {
+      questionCount: totalQ,
+      correct: totalC,
+      wrong: totalW,
+      empty: totalE,
+      net: parseFloat(totalNet.toFixed(2)),
+      scorePct: Math.round(scorePct),
+      isGeneralTrial: true,
+      trialId: trialObj.id,
+      checkedAt: new Date().toISOString()
+    };
+  }
+
   // Kaydet & Buluta Yedekle
   saveProgress();
 
   closeGeneralTrialModal();
-  renderGeneralTrialsView();
+  renderAllViews();
 
   // Kutlama Sesi & Bildirim
   playSuccessSound();
@@ -2940,8 +3042,16 @@ function deleteGeneralTrial(trialId) {
   if (!confirm(`'${name}' kaydını silmek istediğinizden emin misiniz?`)) return;
 
   appState.generalTrials = (appState.generalTrials || []).filter(t => t.id !== trialId);
+
+  // Eğer takvimdeki bir Genel Deneme görevine bağlı testResults özeti varsa onu da temizle
+  for (const tid in appState.testResults) {
+    if (appState.testResults[tid] && appState.testResults[tid].trialId === trialId) {
+      delete appState.testResults[tid];
+    }
+  }
+
   saveProgress();
-  renderGeneralTrialsView();
+  renderAllViews();
   showToastNotification(`🗑️ Deneme sınavı kaydı silindi.`);
 }
 
@@ -4807,10 +4917,13 @@ function updateQuestionsBadge() {
 // Kitap Adını Anlaşılır Metne Çeviren Yardımcı Fonksiyon
 function getBookLabel(bookKey) {
   if (!bookKey) return 'Matematik Ödevi';
-  if (bookKey === 'isem' || bookKey.includes('isem')) return 'İsem Yayıncılık 6. Sınıf Matematik';
-  if (bookKey === 'parkur' || bookKey.includes('parkur')) return 'Parkur Matematik 6. Sınıf (Metin Yayınları)';
-  if (bookKey === 'jumbo' || bookKey.includes('jumbo')) return '6 Jumbo Deneme Sınavı (İsem)';
-  return 'Matematik Kitabı';
+  const lower = String(bookKey).toLowerCase();
+  if (lower === 'isem' || lower.includes('isem') || lower.includes('i̇sem')) return 'İsem Yayıncılık 6. Sınıf Matematik';
+  if (lower === 'parkur' || lower.includes('parkur')) return 'Parkur Matematik 6. Sınıf (Metin Yayınları)';
+  if (lower === 'jumbo' || lower.includes('jumbo')) return '6 Jumbo Deneme Sınavı (İsem)';
+  if (lower === 'genel_deneme' || lower.includes('genel deneme')) return 'Genel Deneme Sınavı (Tüm Dersler)';
+  if (lower === 'review' || lower.includes('tekrar') || lower.includes('değerlendirme')) return 'Genel Tekrar & Değerlendirme';
+  return bookKey;
 }
 
 // ================================================================
@@ -5384,3 +5497,4 @@ async function manualTriggerCloudSync() {
   }
 }
 window.manualTriggerCloudSync = manualTriggerCloudSync;
+window.openGeneralTrialModalForDate = openGeneralTrialModalForDate;

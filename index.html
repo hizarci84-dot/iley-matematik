@@ -265,6 +265,20 @@
             </div>
           </div>
 
+          <!-- Banner if Genel Deneme Day (Aralık Pazarları) -->
+          <div id="genelDenemeDayAlert" class="hidden bg-gradient-to-r from-indigo-600 via-purple-600 to-violet-600 rounded-2xl p-4 sm:p-5 text-white shadow-md">
+            <div class="flex items-center gap-3">
+              <div class="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center text-2xl text-indigo-100 flex-shrink-0">
+                <i class="fa-solid fa-graduation-cap animate-pulse"></i>
+              </div>
+              <div class="flex-1">
+                <span class="bg-white/20 text-white text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full">Aralık Ayı Genel Deneme Sınavı</span>
+                <h3 class="text-lg sm:text-xl font-bold font-['Outfit'] mt-0.5">Bugün Genel Deneme Sınavı Günü!</h3>
+                <p class="text-xs text-indigo-100">Tüm derslerden oluşan genel denemeni gerçek sınav süresinde çöz, ardından sonuçlarını Genel Deneme paneline girerek ders bazlı güç analizini gör!</p>
+              </div>
+            </div>
+          </div>
+
           <!-- Tasks List Container -->
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 sm:p-6">
             <div class="flex flex-wrap items-center justify-between border-b border-slate-100 pb-3 mb-4 gap-2">
@@ -416,10 +430,10 @@
         <!-- Filter Tabs -->
         <div class="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
           <button onclick="setScheduleFilter('all')" id="schedFilter-all" class="sched-filter-btn px-3 py-2 rounded-xl bg-blue-600 text-white shadow-sm transition">
-            Tümü (202 Gün)
+            Tümü (224 Gün)
           </button>
           <button onclick="setScheduleFilter('deneme')" id="schedFilter-deneme" class="sched-filter-btn px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
-            🏆 Sadece Denemeler (26 Pazar)
+            🏆 Sadece Denemeler (30 Pazar)
           </button>
           <button onclick="setScheduleFilter('pending')" id="schedFilter-pending" class="sched-filter-btn px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
             ⏳ Yapılacaklar
@@ -434,12 +448,13 @@
           <select id="monthJumpSelect" onchange="jumpToMonth(this.value)" class="text-xs border border-slate-300 rounded-xl px-3 py-2 text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
             <option value="all">Tüm Aylar</option>
             <option value="2026-10">Ekim 2026</option>
-            <option value="2026-11">Kasım 2026 (Denemeler Başlıyor)</option>
-            <option value="2026-12">Aralık 2026</option>
-            <option value="2027-01">Ocak 2027</option>
+            <option value="2026-11">Kasım 2026 (Jumbo 1–5)</option>
+            <option value="2026-12">Aralık 2026 (Genel Denemeler)</option>
+            <option value="2027-01">Ocak 2027 (Jumbo 6 Başlıyor)</option>
             <option value="2027-02">Şubat 2027</option>
             <option value="2027-03">Mart 2027</option>
             <option value="2027-04">Nisan 2027</option>
+            <option value="2027-05">Mayıs 2027 (Jumbo 23–26)</option>
           </select>
           <button onclick="window.print()" class="text-xs bg-slate-800 hover:bg-slate-900 text-white font-semibold px-3 py-2 rounded-xl transition flex items-center gap-1.5 shadow-sm">
             <i class="fa-solid fa-print"></i> Programı Yazdır
@@ -468,7 +483,7 @@
             </div>
             <h2 class="text-2xl sm:text-3xl font-extrabold font-['Outfit'] tracking-tight">6 Jumbo Matematik Deneme Bankası</h2>
             <p class="text-amber-100 text-sm mt-1 leading-relaxed">
-              1 Kasım 2026 itibarıyla her Pazar günü 1 deneme sınavı çözülür. Her denemede 20 soru bulunur. Sınav sonrasında optik formu doldurup net puanını anında görebilirsin!
+              1 Kasım – 29 Kasım arasında Jumbo 1–5 uygulanır; 6, 13, 20 ve 27 Aralık Pazar günleri Genel Deneme yapılır. <strong>Jumbo Deneme 6 ve sonrası 3 Ocak 2027'den 23 Mayıs 2027'ye kadar</strong> her Pazar düzenli devam eder!
             </p>
             <div class="flex flex-wrap gap-4 mt-4 text-xs font-semibold">
               <div class="bg-white/20 backdrop-blur-md rounded-xl px-3 py-2">
@@ -753,7 +768,7 @@
               <span class="text-xs text-slate-400">Jumbo Yayınları</span>
             </div>
             <h3 class="text-lg font-bold font-['Outfit'] text-slate-900">6 Jumbo Deneme Bankası</h3>
-            <p class="text-xs text-slate-500 mt-1">26 Deneme Sınavı x 20 Soru. 1 Kasım'dan itibaren her Pazar düzenli uygulanır.</p>
+            <p class="text-xs text-slate-500 mt-1">26 Deneme Sınavı x 20 Soru. Kasım'da Deneme 1–5; Aralık'ta Genel Denemeler sonrası 3 Ocak – 23 Mayıs 2027 arası her Pazar Deneme 6–26 uygulanır.</p>
           </div>
           <div class="mt-4 pt-4 border-t border-slate-100 space-y-2">
             <div class="flex justify-between text-xs font-semibold">
@@ -1907,7 +1922,7 @@
   <audio id="successAudio" preload="auto" src="https://assets.mixkit.co/active_storage/sfx/2000/2000-preview.mp3"></audio>
 
   <!-- Load Data and Main Script -->
-  <script src="data.js?v=20261102_chartfix"></script>
-  <script src="app.js?v=20261102_opt2"></script>
+  <script src="data.js?v=20261130_sched2"></script>
+  <script src="app.js?v=20261130_sched2"></script>
 </body>
 </html>

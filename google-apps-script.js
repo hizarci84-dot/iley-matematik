@@ -500,9 +500,10 @@ function calculateWeeklyStatistics(weekInfo, progress, schedule) {
           stats.weeklyEmpty += emp;
           stats.weeklyNet += net;
 
-          if (task.type === "deneme" || (task.book && task.book.toLowerCase().indexOf("jumbo") > -1)) {
+          if (task.type === "deneme" || task.type === "genel_deneme" || (task.book && task.book.toLowerCase().indexOf("jumbo") > -1)) {
             stats.denemeResult = {
               title: task.title,
+              isGenel: (task.type === "genel_deneme"),
               correct: cor,
               wrong: wrg,
               empty: emp,
@@ -540,13 +541,19 @@ function buildWeeklyProgressReportHtml(stats, weekInfo, recipients) {
 
   var denemeCard = "";
   if (stats.denemeResult) {
+    var isGenelCard = !!stats.denemeResult.isGenel;
+    var cardBg = isGenelCard ? "linear-gradient(135deg, #e0e7ff, #ede9fe)" : "linear-gradient(135deg, #fef3c7, #fde68a)";
+    var cardBorder = isGenelCard ? "#6366f1" : "#f59e0b";
+    var cardTitleColor = isGenelCard ? "#312e81" : "#92400e";
+    var cardBadgeBg = isGenelCard ? "#4f46e5" : "#f59e0b";
+    var cardHeading = isGenelCard ? "🎓 Pazar Genel Deneme Sınavı Sonucu:" : "🏆 Pazar Jumbo Deneme Sınavı Sonucu:";
     denemeCard = "" +
-      "<div style='background:linear-gradient(135deg, #fef3c7, #fde68a); border:2px solid #f59e0b; border-radius:14px; padding:16px; margin-bottom:20px;'>" +
+      "<div style='background:" + cardBg + "; border:2px solid " + cardBorder + "; border-radius:14px; padding:16px; margin-bottom:20px;'>" +
         "<div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;'>" +
-          "<strong style='font-size:15px; color:#92400e;'>🏆 Pazar Jumbo Deneme Sınavı Sonucu:</strong>" +
-          "<span style='background:#f59e0b; color:white; font-size:11px; font-weight:bold; padding:3px 8px; border-radius:12px;'>Bu Hafta Çözüldü</span>" +
+          "<strong style='font-size:15px; color:" + cardTitleColor + ";'>" + cardHeading + "</strong>" +
+          "<span style='background:" + cardBadgeBg + "; color:white; font-size:11px; font-weight:bold; padding:3px 8px; border-radius:12px;'>Bu Hafta Çözüldü</span>" +
         "</div>" +
-        "<h4 style='margin:0 0 10px 0; font-size:16px; color:#78350f;'>" + stats.denemeResult.title + "</h4>" +
+        "<h4 style='margin:0 0 10px 0; font-size:16px; color:" + cardTitleColor + ";'>" + stats.denemeResult.title + "</h4>" +
         "<table style='width:100%; border-collapse:collapse; text-align:center; background:white; border-radius:10px; overflow:hidden;'>" +
           "<tr>" +
             "<td style='padding:10px; font-size:12px; color:#047857;'>DOĞRU<br><strong style='font-size:18px; color:#059669;'>" + stats.denemeResult.correct + "</strong></td>" +
@@ -559,7 +566,7 @@ function buildWeeklyProgressReportHtml(stats, weekInfo, recipients) {
   } else {
     denemeCard = "" +
       "<div style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:14px; margin-bottom:20px; text-align:center;'>" +
-        "<span style='font-size:13px; color:#64748b;'>📅 Bu hafta takvimde bir Jumbo Deneme sınavı bulunmuyor veya dinlenme haftası. İlk deneme <strong>1 Kasım 2026 Pazar</strong> günü başlayacaktır.</span>" +
+        "<span style='font-size:13px; color:#64748b;'>📅 Bu hafta için girilmiş bir Pazar deneme sınavı sonucu bulunmuyor.</span>" +
       "</div>";
   }
 
