@@ -309,7 +309,12 @@ function mergeGeneralTrials(localTrials, cloudTrials, deletedIdsSet) {
   localArr.forEach(putTrial);
   cloudArr.forEach(putTrial);
 
-  return Object.values(mergedMap).sort((a, b) => {
+  // Aynı tarihte hem dolu (>0) hem boş (0D/0Y) kayıt varsa boş kopyayı temizle
+  const values = Object.values(mergedMap);
+  const filledDates = new Set(values.filter(isNonEmpty).map(t => t.date).filter(Boolean));
+  const cleaned = values.filter(t => isNonEmpty(t) || !filledDates.has(t.date));
+
+  return cleaned.sort((a, b) => {
     if ((b.date || '') !== (a.date || '')) return (b.date || '') > (a.date || '') ? 1 : -1;
     return parseTs(b) - parseTs(a);
   });
@@ -477,17 +482,45 @@ async function autoSyncFromCloudQuietly(force = false) {
       }
 
       // 5. Genel Deneme Sınavlarını Akıllı İki Yönlü Birleştir
+      let needsCloudPush = false;
       const deletedTrialSet = new Set(appState.deletedGeneralTrialIds || []);
       if (Array.isArray(cloudData.deletedGeneralTrialIds)) {
         cloudData.deletedGeneralTrialIds.forEach(id => deletedTrialSet.add(id));
       }
       appState.deletedGeneralTrialIds = Array.from(deletedTrialSet);
 
-      if (Array.isArray(cloudData.generalTrials)) {
-        const mergedTrials = mergeGeneralTrials(appState.generalTrials, cloudData.generalTrials, deletedTrialSet);
-        if (JSON.stringify(appState.generalTrials) !== JSON.stringify(mergedTrials)) {
-          appState.generalTrials = mergedTrials;
-          hasChanges = true;
+      const cloudTrialsArr = Array.isArray(cloudData.generalTrials) ? cloudData.generalTrials : [];
+      const mergedTrials = mergeGeneralTrials(appState.generalTrials, cloudTrialsArr, deletedTrialSet);
+      if (JSON.stringify(appState.generalTrials) !== JSON.stringify(mergedTrials)) {
+        appState.generalTrials = mergedTrials;
+        hasChanges = true;
+      }
+      // Yerel cihazda buluttan daha yeni / dolu genel deneme kaydı varsa buluta otomatik gönder
+      if (JSON.stringify(mergedTrials) !== JSON.stringify(cloudTrialsArr)) {
+        needsCloudPush = true;
+      }
+
+      // Yerelde olup bulutta eksik olan tamamlanmış görev veya daha dolu test sonucu varsa buluta gönder
+      const cloudCompleted = (cloudData.completedTasks && typeof cloudData.completedTasks === 'object') ? cloudData.completedTasks : {};
+      for (const tid in appState.completedTasks) {
+        if (appState.completedTasks[tid] && !cloudCompleted[tid]) {
+          needsCloudPush = true;
+          break;
+        }
+      }
+      if (!needsCloudPush) {
+        const cloudResMap = (cloudData.testResults && typeof cloudData.testResults === 'object') ? cloudData.testResults : {};
+        for (const tid in appState.testResults) {
+          const lr = appState.testResults[tid];
+          const cr = cloudResMap[tid];
+          if (lr && (!cr || JSON.stringify(lr) !== JSON.stringify(cr))) {
+            const lHas = ((parseInt(lr.correct) || 0) > 0 || (parseInt(lr.wrong) || 0) > 0);
+            const cHas = cr ? ((parseInt(cr.correct) || 0) > 0 || (parseInt(cr.wrong) || 0) > 0) : false;
+            if (lHas && !cHas) {
+              needsCloudPush = true;
+              break;
+            }
+          }
         }
       }
 
@@ -495,6 +528,9 @@ async function autoSyncFromCloudQuietly(force = false) {
         saveProgress(true); // skip re-uploading loop
         renderAllViews();
         showToastNotification("☁️ İley'in yeni çalışma verileri Google Drive'dan güncellendi!");
+      }
+      if (needsCloudPush) {
+        syncProgressToCloudQuietly();
       }
       updateCloudStatusBadge(true);
     }
