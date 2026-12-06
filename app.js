@@ -32,6 +32,7 @@ let appState = {
   lastStreakDate: null,
   // Genel Deneme Sınavları & Ders Analiz Durumu
   generalTrials: [], // [ { id, name, date, location, rule, subjects: [], totalQuestions, totalCorrect, totalWrong, totalEmpty, totalNet, scorePct, rankSchool, rankClass, scorePoints, notes, photoUrl, createdAt } ]
+  deletedGeneralTrialIds: [],
   activeDenemeSubTab: 'jumbo', // 'jumbo' | 'general'
   generalChartFilter: 'all',   // 'all' | 'tr' | 'mat' | 'fen' | 'sos' | 'din' | 'ing' | 'pct'
   powerRadarMode: 'avg',       // 'avg' | 'last' | 'compare'
@@ -137,6 +138,7 @@ function loadProgress() {
       appState.questions = parsed.questions || [];
       appState.deletedQuestionIds = parsed.deletedQuestionIds || [];
       appState.generalTrials = parsed.generalTrials || [];
+      appState.deletedGeneralTrialIds = parsed.deletedGeneralTrialIds || [];
       appState.cloudSettings = Object.assign(defaultCloud, parsed.cloudSettings || {});
       delete appState.cloudSettings.whatsappGroup;
       if (!appState.cloudSettings.teacherPin) appState.cloudSettings.teacherPin = '1984';
@@ -163,6 +165,7 @@ function saveProgress(skipCloudSync = false) {
       questions: appState.questions,
       deletedQuestionIds: appState.deletedQuestionIds || [],
       generalTrials: appState.generalTrials || [],
+      deletedGeneralTrialIds: appState.deletedGeneralTrialIds || [],
       cloudSettings: appState.cloudSettings,
       xp: appState.xp,
       streak: appState.streak,
@@ -210,24 +213,72 @@ function debouncedSyncToCloudQuietly() {
   }, 800);
 }
 
+function buildCloudProgressPayload() {
+  return {
+    completedTasks: appState.completedTasks || {},
+    testResults: appState.testResults || {},
+    questions: appState.questions || [],
+    deletedQuestionIds: appState.deletedQuestionIds || [],
+    generalTrials: appState.generalTrials || [],
+    deletedGeneralTrialIds: appState.deletedGeneralTrialIds || [],
+    xp: appState.xp || 0,
+    streak: appState.streak || 0,
+    lastStreakDate: appState.lastStreakDate || null,
+    savedAt: new Date().toISOString()
+  };
+}
+
+// Genel Deneme kayıtlarını iki yönlü akıllı birleştirme (dolu kayıt ve yeni tarih her zaman kazanır)
+function mergeGeneralTrials(localTrials, cloudTrials, deletedIdsSet) {
+  const localArr = Array.isArray(localTrials) ? localTrials : [];
+  const cloudArr = Array.isArray(cloudTrials) ? cloudTrials : [];
+  const deleted = deletedIdsSet instanceof Set ? deletedIdsSet : new Set();
+
+  const isNonEmpty = (t) => ((parseInt(t && t.totalCorrect) || 0) > 0 || (parseInt(t && t.totalWrong) || 0) > 0);
+  const parseTs = (t) => {
+    const raw = t && (t.updatedAt || t.createdAt);
+    const ms = raw ? Date.parse(raw) : 0;
+    return isNaN(ms) ? 0 : ms;
+  };
+
+  const mergedMap = {};
+  const putTrial = (t) => {
+    if (!t || !t.id || deleted.has(t.id)) return;
+    const prev = mergedMap[t.id];
+    if (!prev) {
+      mergedMap[t.id] = t;
+      return;
+    }
+    const prevNonEmpty = isNonEmpty(prev);
+    const currNonEmpty = isNonEmpty(t);
+    if (currNonEmpty && !prevNonEmpty) {
+      mergedMap[t.id] = t;
+    } else if (prevNonEmpty && !currNonEmpty) {
+      // Dolu kayıt boş kayda göre her zaman korunur
+      return;
+    } else if (parseTs(t) >= parseTs(prev)) {
+      mergedMap[t.id] = t;
+    }
+  };
+
+  localArr.forEach(putTrial);
+  cloudArr.forEach(putTrial);
+
+  return Object.values(mergedMap).sort((a, b) => {
+    if ((b.date || '') !== (a.date || '')) return (b.date || '') > (a.date || '') ? 1 : -1;
+    return parseTs(b) - parseTs(a);
+  });
+}
+
 function syncProgressToCloudQuietly() {
   const scriptUrl = (appState.cloudSettings && appState.cloudSettings.appsScriptUrl || '').trim();
   if (!scriptUrl) return;
+  _hasPendingCloudSync = false;
 
   const payload = {
     action: 'saveProgress',
     studentName: 'İley',
-    progressData: {
-      completedTasks: appState.completedTasks,
-      testResults: appState.testResults,
-      questions: appState.questions || [],
-      deletedQuestionIds: appState.deletedQuestionIds || [],
-      generalTrials: appState.generalTrials || [],
-      xp: appState.xp,
-      streak: appState.streak,
-      lastStreakDate: appState.lastStreakDate,
-      savedAt: new Date().toISOString()
-    }
+    progressData: buildCloudProgressPayload()
   };
 
   const jsonStr = JSON.stringify(payload);
@@ -274,12 +325,23 @@ async function autoSyncFromCloudQuietly(force = false) {
         }
       }
 
-      // 2. Test Sonuçlarını Birleştir
+      // 2. Test Sonuçlarını Akıllı Birleştir (dolu ve daha güncel kayıt korunur)
       if (cloudData.testResults && typeof cloudData.testResults === 'object') {
         for (const tid in cloudData.testResults) {
-          if (!appState.testResults[tid] || JSON.stringify(appState.testResults[tid]) !== JSON.stringify(cloudData.testResults[tid])) {
-            appState.testResults[tid] = cloudData.testResults[tid];
+          const localRes = appState.testResults[tid];
+          const cloudRes = cloudData.testResults[tid];
+          if (!localRes) {
+            appState.testResults[tid] = cloudRes;
             hasChanges = true;
+          } else if (JSON.stringify(localRes) !== JSON.stringify(cloudRes)) {
+            const localHasScore = ((parseInt(localRes.correct) || 0) > 0 || (parseInt(localRes.wrong) || 0) > 0);
+            const cloudHasScore = ((parseInt(cloudRes.correct) || 0) > 0 || (parseInt(cloudRes.wrong) || 0) > 0);
+            const localTs = localRes.checkedAt ? (Date.parse(localRes.checkedAt) || 0) : 0;
+            const cloudTs = cloudRes.checkedAt ? (Date.parse(cloudRes.checkedAt) || 0) : 0;
+            if ((cloudHasScore && !localHasScore) || (cloudHasScore === localHasScore && cloudTs >= localTs)) {
+              appState.testResults[tid] = cloudRes;
+              hasChanges = true;
+            }
           }
         }
       }
@@ -360,10 +422,17 @@ async function autoSyncFromCloudQuietly(force = false) {
         hasChanges = true;
       }
 
-      // 5. Genel Deneme Sınavlarını Birleştir
+      // 5. Genel Deneme Sınavlarını Akıllı İki Yönlü Birleştir
+      const deletedTrialSet = new Set(appState.deletedGeneralTrialIds || []);
+      if (Array.isArray(cloudData.deletedGeneralTrialIds)) {
+        cloudData.deletedGeneralTrialIds.forEach(id => deletedTrialSet.add(id));
+      }
+      appState.deletedGeneralTrialIds = Array.from(deletedTrialSet);
+
       if (Array.isArray(cloudData.generalTrials)) {
-        if (JSON.stringify(appState.generalTrials) !== JSON.stringify(cloudData.generalTrials)) {
-          appState.generalTrials = cloudData.generalTrials;
+        const mergedTrials = mergeGeneralTrials(appState.generalTrials, cloudData.generalTrials, deletedTrialSet);
+        if (JSON.stringify(appState.generalTrials) !== JSON.stringify(mergedTrials)) {
+          appState.generalTrials = mergedTrials;
           hasChanges = true;
         }
       }
@@ -2614,6 +2683,8 @@ function renderGeneralTrialsList() {
       ranksHtml += `<span class="text-[11px] font-bold bg-purple-50 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-lg flex items-center gap-1"><i class="fa-solid fa-star text-[10px]"></i> ${trial.scorePoints} Puan</span>`;
     }
 
+    const isEmptyEntry = ((parseInt(trial.totalCorrect) || 0) === 0 && (parseInt(trial.totalWrong) || 0) === 0);
+
     card.innerHTML = `
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-100 pb-3">
         <div class="space-y-1">
@@ -2625,6 +2696,7 @@ function renderGeneralTrialsList() {
               ${trial.location || 'Genel Deneme'}
             </span>
             <h4 class="text-sm sm:text-base font-bold text-slate-900">${trial.name}</h4>
+            ${isEmptyEntry ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300"><i class="fa-solid fa-triangle-exclamation"></i> Ders Sonuçları Girilmemiş</span>` : ''}
           </div>
           <p class="text-xs text-slate-500 flex items-center gap-2">
             <span><i class="fa-regular fa-calendar text-slate-400"></i> ${trial.date}</span>
@@ -2636,7 +2708,7 @@ function renderGeneralTrialsList() {
 
         <div class="flex items-center gap-3">
           <div class="text-right">
-            <div class="text-lg sm:text-xl font-black text-indigo-700">${trial.totalNet} Net</div>
+            <div class="text-lg sm:text-xl font-black ${isEmptyEntry ? 'text-amber-600' : 'text-indigo-700'}">${trial.totalNet} Net</div>
             <div class="text-[10px] text-slate-500 font-bold">Başarı: %${trial.scorePct} (${trial.totalCorrect}D • ${trial.totalWrong}Y)</div>
           </div>
         </div>
@@ -2654,13 +2726,20 @@ function renderGeneralTrialsList() {
         </div>
 
         <div class="flex items-center gap-1.5 self-end sm:self-auto">
-          <button type="button" onclick="openGeneralTrialDetail('${trial.id}')" class="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold px-3 py-1.5 rounded-xl border border-indigo-200 transition flex items-center gap-1 cursor-pointer">
-            <i class="fa-solid fa-award text-xs"></i>
-            <span>Karne & Analiz</span>
-          </button>
-          <button type="button" onclick="editGeneralTrial('${trial.id}')" title="Düzenle" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold p-1.5 rounded-xl transition cursor-pointer">
-            <i class="fa-solid fa-pen-to-square text-xs"></i>
-          </button>
+          ${isEmptyEntry ? `
+            <button type="button" onclick="editGeneralTrial('${trial.id}')" class="text-xs bg-amber-500 hover:bg-amber-600 text-white font-bold px-3.5 py-1.5 rounded-xl shadow-sm transition flex items-center gap-1.5 cursor-pointer">
+              <i class="fa-solid fa-pen-to-square text-xs"></i>
+              <span>Sonuçları Gir</span>
+            </button>
+          ` : `
+            <button type="button" onclick="openGeneralTrialDetail('${trial.id}')" class="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold px-3 py-1.5 rounded-xl border border-indigo-200 transition flex items-center gap-1 cursor-pointer">
+              <i class="fa-solid fa-award text-xs"></i>
+              <span>Karne & Analiz</span>
+            </button>
+            <button type="button" onclick="editGeneralTrial('${trial.id}')" title="Düzenle" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold p-1.5 rounded-xl transition cursor-pointer">
+              <i class="fa-solid fa-pen-to-square text-xs"></i>
+            </button>
+          `}
           <button type="button" onclick="deleteGeneralTrial('${trial.id}')" title="Sil" class="text-xs bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold p-1.5 rounded-xl transition cursor-pointer">
             <i class="fa-solid fa-trash-can text-xs"></i>
           </button>
@@ -2719,14 +2798,34 @@ function openGeneralTrialModal(trialId = null) {
     if (pointsInput) pointsInput.value = '';
     if (notesInput) notesInput.value = '';
 
-    // Varsayılan 90 soruluk MEB şablonu ile başlat
-    initDefaultTempTrialSubjects('90');
+    // Varsayılan 75 soruluk 6. Sınıf MEB şablonu ile başlat
+    initDefaultTempTrialSubjects('75');
   }
 
   renderTrialSubjectsTable();
   recalculateTrialLiveSummary();
 
   if (modal) modal.classList.remove('hidden');
+}
+
+// Form içindeki sayı/metin kutularında Enter'a basıldığında yanlışlıkla erken kaydetmeyi engelle, sonraki kutuya geç
+function handleGeneralTrialFormKeydown(event) {
+  if (!event || event.key !== 'Enter') return;
+  const target = event.target;
+  if (!target) return;
+  const tag = (target.tagName || '').toUpperCase();
+  if (tag === 'INPUT') {
+    event.preventDefault();
+    const form = document.getElementById('generalTrialForm');
+    if (form && form.querySelectorAll) {
+      const inputs = Array.from(form.querySelectorAll('input:not([type="hidden"]):not([disabled])'));
+      const idx = inputs.indexOf(target);
+      if (idx !== -1 && idx + 1 < inputs.length) {
+        inputs[idx + 1].focus();
+        if (typeof inputs[idx + 1].select === 'function') inputs[idx + 1].select();
+      }
+    }
+  }
 }
 
 // Takvimdeki belirli bir Genel Deneme günü için modalı tarih ve başlık ön-doldurmalı aç
@@ -2797,19 +2896,19 @@ function renderTrialSubjectsTable() {
     tr.innerHTML = `
       <td class="px-3 py-2 flex items-center gap-2">
         <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background-color: ${stroke}"></span>
-        <span class="font-bold text-slate-900 text-xs">${s.name}</span>
+        <span class="font-bold text-slate-900 text-xs whitespace-nowrap">${s.name}</span>
       </td>
       <td class="px-2 py-2 text-center">
-        <input type="number" min="1" max="100" value="${s.questions}" oninput="onTrialSubjectInputChange('${s.code}', 'questions', this.value)" class="w-16 text-center text-xs font-bold border border-slate-300 rounded-lg py-1 focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white">
+        <input id="subInput_${s.code}_questions" type="number" inputmode="numeric" min="1" max="100" value="${s.questions}" onfocus="this.select()" oninput="onTrialSubjectInputChange('${s.code}', 'questions', this.value)" onchange="onTrialSubjectInputChange('${s.code}', 'questions', this.value)" class="w-16 text-center text-xs font-bold border border-slate-300 rounded-lg py-1.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white">
       </td>
       <td class="px-2 py-2 text-center">
-        <input type="number" min="0" max="${s.questions}" value="${s.correct}" oninput="onTrialSubjectInputChange('${s.code}', 'correct', this.value)" class="w-16 text-center text-xs font-bold text-emerald-700 bg-emerald-50/50 border border-emerald-300 rounded-lg py-1 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+        <input id="subInput_${s.code}_correct" type="number" inputmode="numeric" min="0" max="${s.questions}" value="${s.correct}" onfocus="this.select()" oninput="onTrialSubjectInputChange('${s.code}', 'correct', this.value)" onchange="onTrialSubjectInputChange('${s.code}', 'correct', this.value)" class="w-16 text-center text-xs font-bold text-emerald-700 bg-emerald-50/50 border border-emerald-300 rounded-lg py-1.5 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
       </td>
       <td class="px-2 py-2 text-center">
-        <input type="number" min="0" max="${s.questions}" value="${s.wrong}" oninput="onTrialSubjectInputChange('${s.code}', 'wrong', this.value)" class="w-16 text-center text-xs font-bold text-rose-700 bg-rose-50/50 border border-rose-300 rounded-lg py-1 focus:ring-2 focus:ring-rose-500 focus:outline-none">
+        <input id="subInput_${s.code}_wrong" type="number" inputmode="numeric" min="0" max="${s.questions}" value="${s.wrong}" onfocus="this.select()" oninput="onTrialSubjectInputChange('${s.code}', 'wrong', this.value)" onchange="onTrialSubjectInputChange('${s.code}', 'wrong', this.value)" class="w-16 text-center text-xs font-bold text-rose-700 bg-rose-50/50 border border-rose-300 rounded-lg py-1.5 focus:ring-2 focus:ring-rose-500 focus:outline-none">
       </td>
       <td class="px-2 py-2 text-center">
-        <input type="number" min="0" max="${s.questions}" value="${s.empty}" oninput="onTrialSubjectInputChange('${s.code}', 'empty', this.value)" class="w-16 text-center text-xs font-bold text-slate-700 bg-slate-50 border border-slate-300 rounded-lg py-1 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+        <input id="subInput_${s.code}_empty" type="number" inputmode="numeric" min="0" max="${s.questions}" value="${s.empty}" onfocus="this.select()" oninput="onTrialSubjectInputChange('${s.code}', 'empty', this.value)" onchange="onTrialSubjectInputChange('${s.code}', 'empty', this.value)" class="w-16 text-center text-xs font-bold text-slate-700 bg-slate-50 border border-slate-300 rounded-lg py-1.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
       </td>
       <td class="px-2 py-2 text-center font-black text-indigo-700 text-xs">
         <span id="netCell_${s.code}">${parseFloat(s.net).toFixed(2)}</span>
@@ -2865,6 +2964,19 @@ function onTrialSubjectInputChange(code, field, val) {
 
   recalcSubjectNet(s);
 
+  // Boş kutusu ve max sınırlarını ekranda da anında güncelle
+  const emptyInput = document.getElementById(`subInput_${code}_empty`);
+  if (field !== 'empty' && emptyInput) {
+    emptyInput.value = s.empty;
+  }
+  if (field === 'questions') {
+    const corInput = document.getElementById(`subInput_${code}_correct`);
+    const wrgInput = document.getElementById(`subInput_${code}_wrong`);
+    if (corInput) corInput.max = s.questions;
+    if (wrgInput) wrgInput.max = s.questions;
+    if (emptyInput) emptyInput.max = s.questions;
+  }
+
   // Hücreleri anında güncelle
   const netCell = document.getElementById(`netCell_${code}`);
   const pctCell = document.getElementById(`pctCell_${code}`);
@@ -2878,6 +2990,26 @@ function onTrialSubjectInputChange(code, field, val) {
   }
 
   recalculateTrialLiveSummary();
+}
+
+// Kaydetmeden hemen önce DOM'daki tüm tablo kutularını state'e garanti olarak aktar
+function syncTrialSubjectsFromDom() {
+  (appState.tempTrialSubjects || []).forEach(s => {
+    const qEl = document.getElementById(`subInput_${s.code}_questions`);
+    const cEl = document.getElementById(`subInput_${s.code}_correct`);
+    const wEl = document.getElementById(`subInput_${s.code}_wrong`);
+    const eEl = document.getElementById(`subInput_${s.code}_empty`);
+
+    if (qEl) s.questions = Math.max(1, parseInt(qEl.value, 10) || s.questions || 1);
+    if (cEl) s.correct = Math.max(0, parseInt(cEl.value, 10) || 0);
+    if (wEl) s.wrong = Math.max(0, parseInt(wEl.value, 10) || 0);
+    if (eEl && (s.correct > 0 || s.wrong > 0)) {
+      s.empty = Math.max(0, s.questions - s.correct - s.wrong);
+    } else if (eEl) {
+      s.empty = Math.max(0, parseInt(eEl.value, 10) || Math.max(0, s.questions - s.correct - s.wrong));
+    }
+    recalcSubjectNet(s);
+  });
 }
 
 function onTrialRuleChange() {
@@ -2960,13 +3092,37 @@ function saveGeneralTrialSubmit(event) {
     return;
   }
 
+  // Ekrandaki tüm ders kutularını kaydetmeden hemen önce state ile eşitle
+  syncTrialSubjectsFromDom();
+
   const subjects = appState.tempTrialSubjects || [];
+
+  // Ders bazında Doğru + Yanlış > Soru Sayısı kontrolü
+  const overflowSub = subjects.find(s => ((parseInt(s.correct) || 0) + (parseInt(s.wrong) || 0)) > (parseInt(s.questions) || 0));
+  if (overflowSub) {
+    alert(`⚠️ '${overflowSub.name}' dersinde Doğru (${overflowSub.correct}) + Yanlış (${overflowSub.wrong}) toplamı, Soru Sayısı (${overflowSub.questions}) değerinden büyük olamaz. Lütfen kontrol ediniz.`);
+    const corEl = document.getElementById(`subInput_${overflowSub.code}_correct`);
+    if (corEl) corEl.focus();
+    return;
+  }
+
   const totalQ = subjects.reduce((sum, s) => sum + (parseInt(s.questions) || 0), 0);
   const totalC = subjects.reduce((sum, s) => sum + (parseInt(s.correct) || 0), 0);
   const totalW = subjects.reduce((sum, s) => sum + (parseInt(s.wrong) || 0), 0);
   const totalE = subjects.reduce((sum, s) => sum + (parseInt(s.empty) || 0), 0);
   const totalNet = subjects.reduce((sum, s) => sum + (parseFloat(s.net) || 0), 0);
   const scorePct = totalQ > 0 ? ((totalNet / totalQ) * 100) : 0;
+
+  // Boş (0 Doğru, 0 Yanlış) sınavların yanlışlıkla kaydedilmesini engelle
+  if (totalC === 0 && totalW === 0) {
+    alert('⚠️ Henüz hiçbir ders için Doğru (D) veya Yanlış (Y) sayısı girmediniz!\n\nLütfen derslerin Doğru ve Yanlış sayılarını doldurduktan sonra "Sonucu Kaydet & Analiz Et" butonuna basınız.');
+    const firstCor = subjects[0] ? document.getElementById(`subInput_${subjects[0].code}_correct`) : null;
+    if (firstCor) {
+      firstCor.focus();
+      if (typeof firstCor.select === 'function') firstCor.select();
+    }
+    return;
+  }
 
   const trialObj = {
     id: appState.editingGeneralTrialId || ('trial_' + Date.now()),
@@ -3021,8 +3177,9 @@ function saveGeneralTrialSubmit(event) {
     };
   }
 
-  // Kaydet & Buluta Yedekle
-  saveProgress();
+  // Kaydet & Anında Buluta Yedekle (gecikmesiz)
+  saveProgress(true);
+  syncProgressToCloudQuietly();
 
   closeGeneralTrialModal();
   renderAllViews();
@@ -3041,6 +3198,10 @@ function deleteGeneralTrial(trialId) {
   const name = trial ? trial.name : 'bu denemeyi';
   if (!confirm(`'${name}' kaydını silmek istediğinizden emin misiniz?`)) return;
 
+  if (!Array.isArray(appState.deletedGeneralTrialIds)) appState.deletedGeneralTrialIds = [];
+  if (!appState.deletedGeneralTrialIds.includes(trialId)) {
+    appState.deletedGeneralTrialIds.push(trialId);
+  }
   appState.generalTrials = (appState.generalTrials || []).filter(t => t.id !== trialId);
 
   // Eğer takvimdeki bir Genel Deneme görevine bağlı testResults özeti varsa onu da temizle
@@ -3050,7 +3211,8 @@ function deleteGeneralTrial(trialId) {
     }
   }
 
-  saveProgress();
+  saveProgress(true);
+  syncProgressToCloudQuietly();
   renderAllViews();
   showToastNotification(`🗑️ Deneme sınavı kaydı silindi.`);
 }
@@ -4370,13 +4532,7 @@ function sendTestReportEmail(task, testResult) {
     net: testResult ? (testResult.net || 0) : 0,
     scorePct: testResult ? (testResult.scorePct || 100) : 100,
     isActivity: !isDetailed,
-    progressData: {
-      completedTasks: appState.completedTasks,
-      testResults: appState.testResults,
-      questions: appState.questions,
-      xp: appState.xp,
-      streak: appState.streak
-    }
+    progressData: buildCloudProgressPayload()
   };
 
   fetch(scriptUrl, {
@@ -5055,13 +5211,7 @@ async function sendWeeklyReportNow() {
       action: 'triggerWeeklyReportNow',
       teacherEmail: teacherEmail,
       parentEmails: parentEmails,
-      progressData: {
-        completedTasks: appState.completedTasks,
-        testResults: appState.testResults,
-        questions: appState.questions,
-        xp: appState.xp,
-        streak: appState.streak
-      },
+      progressData: buildCloudProgressPayload(),
       schedule: compactSchedule
     };
 
@@ -5206,16 +5356,7 @@ async function syncProgressToCloud() {
   const payload = {
     action: 'saveProgress',
     studentName: 'İley',
-    progressData: {
-      completedTasks: appState.completedTasks,
-      testResults: appState.testResults,
-      questions: appState.questions || [],
-      generalTrials: appState.generalTrials || [],
-      xp: appState.xp,
-      streak: appState.streak,
-      lastStreakDate: appState.lastStreakDate,
-      savedAt: new Date().toISOString()
-    }
+    progressData: buildCloudProgressPayload()
   };
 
   try {
@@ -5257,8 +5398,16 @@ async function syncProgressFromCloud() {
       if (cloudData.questions && Array.isArray(cloudData.questions)) {
         appState.questions = cloudData.questions;
       }
+      const delTrialSet = new Set(appState.deletedGeneralTrialIds || []);
+      if (Array.isArray(cloudData.deletedGeneralTrialIds)) {
+        cloudData.deletedGeneralTrialIds.forEach(id => delTrialSet.add(id));
+      }
+      appState.deletedGeneralTrialIds = Array.from(delTrialSet);
+      if (Array.isArray(cloudData.generalTrials)) {
+        appState.generalTrials = mergeGeneralTrials(appState.generalTrials, cloudData.generalTrials, delTrialSet);
+      }
       if (cloudData.xp > appState.xp) appState.xp = cloudData.xp;
-      saveProgress();
+      saveProgress(true);
       renderAllViews();
       showToastNotification("✅ İlerleme verileri Google Drive'dan eşitlendi!");
       alert("✅ İlerleme verileri Google Drive'dan başarıyla eşitlendi!");
@@ -5483,8 +5632,9 @@ async function manualTriggerCloudSync() {
   showToastNotification("☁️ Google Drive'dan güncel veriler çekiliyor...");
 
   try {
-    syncProgressToCloudQuietly();
+    // Önce buluttan en güncel veriyi çekip akıllı birleştir (eski yerel verinin bulutu ezmesini engelle)
     await autoSyncFromCloudQuietly(true);
+    syncProgressToCloudQuietly();
     if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
     if (icon) icon.className = 'fa-solid fa-arrows-rotate text-[10px] text-white/80 ml-0.5';
     if (txt) txt.innerText = 'Bulut Güncel';
@@ -5498,3 +5648,4 @@ async function manualTriggerCloudSync() {
 }
 window.manualTriggerCloudSync = manualTriggerCloudSync;
 window.openGeneralTrialModalForDate = openGeneralTrialModalForDate;
+window.handleGeneralTrialFormKeydown = handleGeneralTrialFormKeydown;

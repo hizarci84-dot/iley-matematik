@@ -1630,7 +1630,7 @@
       </div>
 
       <!-- Modal Body -->
-      <form id="generalTrialForm" onsubmit="saveGeneralTrialSubmit(event)" class="p-3.5 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5 flex-1 overscroll-contain">
+      <form id="generalTrialForm" onsubmit="saveGeneralTrialSubmit(event)" onkeydown="handleGeneralTrialFormKeydown(event)" class="p-3.5 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5 flex-1 overscroll-contain">
         
         <!-- 1. TEMEL SINAV BİLGİLERİ -->
         <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1696,11 +1696,11 @@
             <p class="text-[11px] text-indigo-700">Denemenizin toplam soru sayısına göre tek tıkla ayarlayın veya aşağıdaki tablodan ders soru sayılarını dilediğiniz gibi değiştirin:</p>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" onclick="applyGeneralTemplate('75')" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl border border-indigo-600 transition shadow-sm cursor-pointer">
+              75 Soru (6. Sınıf)
+            </button>
             <button type="button" onclick="applyGeneralTemplate('90')" class="px-2.5 py-1.5 bg-white hover:bg-indigo-600 hover:text-white text-indigo-800 font-bold text-xs rounded-xl border border-indigo-200 transition shadow-sm cursor-pointer">
               90 Soru (LGS)
-            </button>
-            <button type="button" onclick="applyGeneralTemplate('75')" class="px-2.5 py-1.5 bg-white hover:bg-indigo-600 hover:text-white text-indigo-800 font-bold text-xs rounded-xl border border-indigo-200 transition shadow-sm cursor-pointer">
-              75 Soru (6. Sınıf)
             </button>
             <button type="button" onclick="applyGeneralTemplate('80')" class="px-2.5 py-1.5 bg-white hover:bg-indigo-600 hover:text-white text-indigo-800 font-bold text-xs rounded-xl border border-indigo-200 transition shadow-sm cursor-pointer">
               80 Soru
@@ -1746,7 +1746,7 @@
           <div class="flex flex-wrap items-center gap-4 sm:gap-6">
             <div>
               <span class="text-[10px] uppercase font-bold text-slate-400 block">Toplam Soru</span>
-              <span id="trialLiveTotalQ" class="text-xl sm:text-2xl font-black text-white">90</span>
+              <span id="trialLiveTotalQ" class="text-xl sm:text-2xl font-black text-white">75</span>
             </div>
             <div>
               <span class="text-[10px] uppercase font-bold text-emerald-400 block">Doğru</span>
@@ -1758,7 +1758,7 @@
             </div>
             <div>
               <span class="text-[10px] uppercase font-bold text-slate-400 block">Boş</span>
-              <span id="trialLiveEmpty" class="text-xl sm:text-2xl font-black text-slate-300">90</span>
+              <span id="trialLiveEmpty" class="text-xl sm:text-2xl font-black text-slate-300">75</span>
             </div>
             <div class="h-8 w-px bg-white/20"></div>
             <div>
@@ -1923,6 +1923,6 @@
 
   <!-- Load Data and Main Script -->
   <script src="data.js?v=20261130_sched2"></script>
-  <script src="app.js?v=20261130_sched2"></script>
+  <script src="app.js?v=20261206_gtfix"></script>
 </body>
 </html>
