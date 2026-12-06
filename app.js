@@ -135,7 +135,7 @@ function loadProgress() {
       const parsed = JSON.parse(saved);
       appState.completedTasks = parsed.completedTasks || {};
       appState.testResults = parsed.testResults || {};
-      appState.questions = parsed.questions || [];
+      appState.questions = stripRedundantQuestionImages(parsed.questions || []);
       appState.deletedQuestionIds = parsed.deletedQuestionIds || [];
       appState.generalTrials = parsed.generalTrials || [];
       appState.deletedGeneralTrialIds = parsed.deletedGeneralTrialIds || [];
@@ -159,10 +159,13 @@ function loadProgress() {
 function saveProgress(skipCloudSync = false) {
   try {
     recalcXPAndBadges();
+    const compactQuestions = stripRedundantQuestionImages(appState.questions || []);
+    appState.questions = compactQuestions;
+
     const dataToSave = {
       completedTasks: appState.completedTasks,
       testResults: appState.testResults,
-      questions: appState.questions,
+      questions: compactQuestions,
       deletedQuestionIds: appState.deletedQuestionIds || [],
       generalTrials: appState.generalTrials || [],
       deletedGeneralTrialIds: appState.deletedGeneralTrialIds || [],
@@ -175,10 +178,10 @@ function saveProgress(skipCloudSync = false) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToSave));
     } catch (quotaErr) {
       console.warn('⚠️ localStorage doldu, eski görseller hafifletilerek kaydediliyor...', quotaErr);
-      if (Array.isArray(dataToSave.questions) && dataToSave.questions.length > 5) {
+      if (Array.isArray(dataToSave.questions) && dataToSave.questions.length > 0) {
         dataToSave.questions = dataToSave.questions.map((q, idx) => {
-          if (idx >= 5 && (q.solved || q.driveUrl)) {
-            return { ...q, imageData: q.driveUrl || '' };
+          if (idx >= 3 || q.solved || q.driveFileId || q.driveUrl) {
+            return { ...q, imageData: '' };
           }
           return q;
         });
@@ -189,6 +192,7 @@ function saveProgress(skipCloudSync = false) {
 
     // Arka planda sessizce Google Drive'a yedekle
     if (!skipCloudSync) {
+      _lastLocalWriteTime = Date.now();
       debouncedSyncToCloudQuietly();
     }
   } catch (e) {
@@ -201,23 +205,64 @@ function saveProgress(skipCloudSync = false) {
 // ----------------------------------------------------------------
 let _cloudSyncTimer = null;
 let _hasPendingCloudSync = false;
+let _lastLocalWriteTime = 0;
+let _isCloudUploadInFlight = false;
+
+function extractDriveFileId(q) {
+  if (!q) return null;
+  if (q.driveFileId) return String(q.driveFileId).trim();
+  if (q.driveUrl) {
+    const m = String(q.driveUrl).match(/\/d\/([a-zA-Z0-9_-]+)/);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
+function getQuestionImageSrc(q, size = 1000) {
+  if (!q) return '';
+  if (q.imageData && typeof q.imageData === 'string' && q.imageData.startsWith('data:image/')) {
+    return q.imageData;
+  }
+  const fid = extractDriveFileId(q);
+  if (fid) {
+    return `https://drive.google.com/thumbnail?id=${fid}&sz=w${size}`;
+  }
+  return q.imageData || '';
+}
+
+// Drive'da zaten dosyası bulunan sorulardaki büyük Base64 verisini temizle (3.9MB -> ~28KB!)
+function stripRedundantQuestionImages(questions) {
+  if (!Array.isArray(questions)) return [];
+  return questions.map(q => {
+    if (!q || typeof q !== 'object') return q;
+    const fid = extractDriveFileId(q);
+    if (fid && q.imageData && String(q.imageData).length > 500) {
+      return { ...q, driveFileId: fid, imageData: '' };
+    }
+    if (fid && !q.driveFileId) {
+      return { ...q, driveFileId: fid };
+    }
+    return q;
+  });
+}
 
 function debouncedSyncToCloudQuietly() {
   const scriptUrl = (appState.cloudSettings && appState.cloudSettings.appsScriptUrl || '').trim();
   if (!scriptUrl) return;
 
   _hasPendingCloudSync = true;
+  _lastLocalWriteTime = Date.now();
   if (_cloudSyncTimer) clearTimeout(_cloudSyncTimer);
   _cloudSyncTimer = setTimeout(() => {
     syncProgressToCloudQuietly();
-  }, 800);
+  }, 600);
 }
 
 function buildCloudProgressPayload() {
   return {
     completedTasks: appState.completedTasks || {},
     testResults: appState.testResults || {},
-    questions: appState.questions || [],
+    questions: stripRedundantQuestionImages(appState.questions || []),
     deletedQuestionIds: appState.deletedQuestionIds || [],
     generalTrials: appState.generalTrials || [],
     deletedGeneralTrialIds: appState.deletedGeneralTrialIds || [],
@@ -274,6 +319,8 @@ function syncProgressToCloudQuietly() {
   const scriptUrl = (appState.cloudSettings && appState.cloudSettings.appsScriptUrl || '').trim();
   if (!scriptUrl) return;
   _hasPendingCloudSync = false;
+  _lastLocalWriteTime = Date.now();
+  _isCloudUploadInFlight = true;
 
   const payload = {
     action: 'saveProgress',
@@ -291,9 +338,12 @@ function syncProgressToCloudQuietly() {
     body: jsonStr,
     keepalive: isSmall
   }).then(() => {
-    console.log('☁️ Veriler arka planda Google Drive\'a eşitlendi.');
+    _isCloudUploadInFlight = false;
+    _lastLocalWriteTime = Date.now();
+    console.log(`☁️ Veriler arka planda Google Drive'a eşitlendi (${Math.round(jsonStr.length / 1024)} KB).`);
     updateCloudStatusBadge(true);
   }).catch(e => {
+    _isCloudUploadInFlight = false;
     console.warn('Bulut arka plan eşitleme notu:', e);
   });
 }
@@ -303,8 +353,12 @@ async function autoSyncFromCloudQuietly(force = false) {
   const scriptUrl = (appState.cloudSettings && appState.cloudSettings.appsScriptUrl || '').trim();
   if (!scriptUrl) return;
 
-  // Aşırı istek göndermeyi engelle (force olmadıkça en az 8 saniyede bir)
   const now = Date.now();
+  // Yerel kayıt az önce yapıldıysa veya buluta yükleme sürüyorsa eski bulut verisiyle ezilmesini engelle
+  if (!force && (_isCloudUploadInFlight || _hasPendingCloudSync || (now - _lastLocalWriteTime < 12000))) {
+    return;
+  }
+  // Aşırı istek göndermeyi engelle (force olmadıkça en az 8 saniyede bir)
   if (!force && (now - _lastCloudSyncFetchTime < 8000)) return;
   _lastCloudSyncFetchTime = now;
 
@@ -402,7 +456,7 @@ async function autoSyncFromCloudQuietly(force = false) {
           }
         }
 
-        const mergedArray = Object.values(mergedMap);
+        const mergedArray = stripRedundantQuestionImages(Object.values(mergedMap));
         mergedArray.sort((a, b) => ((b.createdAt || 0) > (a.createdAt || 0) ? 1 : -1));
 
         if (questionsChanged || mergedArray.length !== localList.length) {
@@ -4894,7 +4948,7 @@ function renderQuestionsView() {
       <div class="bg-white rounded-2xl border ${isSolved ? 'border-emerald-200 bg-emerald-50/20' : 'border-slate-200/90'} shadow-sm hover:shadow-md transition overflow-hidden flex flex-col">
         <!-- Kart Üst Görsel Önizleme -->
         <div class="relative bg-slate-900 h-48 overflow-hidden group cursor-pointer" onclick="zoomQuestionImage('${q.id}')">
-          <img src="${q.imageData}" alt="${q.title}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
+          <img src="${getQuestionImageSrc(q, 600)}" alt="${q.title}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
           <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30"></div>
           
           <!-- Durum Rozeti -->
@@ -5003,7 +5057,7 @@ function zoomQuestionImage(id) {
   const noteBox = document.getElementById('zoomModalNoteBox');
   const driveLink = document.getElementById('zoomDriveLink');
 
-  if (modalImg) modalImg.src = item.imageData;
+  if (modalImg) modalImg.src = getQuestionImageSrc(item, 1400);
   if (titleEl) titleEl.innerText = item.title;
   if (subEl) subEl.innerText = `${getBookLabel(item.book)} • ${item.dateStr || ''}`;
 
@@ -5396,7 +5450,7 @@ async function syncProgressFromCloud() {
       appState.completedTasks = { ...appState.completedTasks, ...(cloudData.completedTasks || {}) };
       appState.testResults = { ...appState.testResults, ...(cloudData.testResults || {}) };
       if (cloudData.questions && Array.isArray(cloudData.questions)) {
-        appState.questions = cloudData.questions;
+        appState.questions = stripRedundantQuestionImages(cloudData.questions);
       }
       const delTrialSet = new Set(appState.deletedGeneralTrialIds || []);
       if (Array.isArray(cloudData.deletedGeneralTrialIds)) {

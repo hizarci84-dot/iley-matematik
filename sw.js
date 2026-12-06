@@ -1,9 +1,9 @@
 // Service Worker for İley 6. Sınıf Matematik PWA
-const CACHE_NAME = 'iley-math-pwa-v35';
+const CACHE_NAME = 'iley-math-pwa-v36';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './app.js?v=20261206_gtfix',
+  './app.js?v=20261206_slim2',
   './data.js?v=20261130_sched2',
   './manifest.json',
   './icon.svg',
